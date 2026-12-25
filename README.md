@@ -101,15 +101,6 @@ bash <(curl -fsSL https://github.com/ToMinerSystem/ToMinerSystem/raw/main/TMS/TM
 
 <p>&emsp;&emsp;本地 TMS 页面会显示矿机应连接的局域网地址，例如 <code>192.168.1.5:3333</code>。</p>
 
-### 👉 **Fleet 总后台与开发费**
-
-此功能适用于配套部署的 Fleet 总后台和版本标识含 `+fleet.3` 的中转服务端。独立运行的 TMS 本地加密客户端不负责费率调度。已有用户请先核对所用版本。
-
-| 币种 | 总后台预设开发费比例 |
-| --- | ---: |
-| BTC | 0.20% |
-| BCH、LTC、ETC、KAS、ALEO、PRL | 0.00% |
-
 - **启用前需取得设备所有者授权。** 初始收款信息为空。启用后，一部分工作量将提交至指定的开发费账户，主账户取得的工作量会相应减少。开发费与原有的端口服务费分别配置、分别记账。Nginx 纯透传不参与调度。
 - 管理员在总后台选择客户端 IP，按币种设置**比例、钱包或矿池账户、矿池地址、矿工名**，可查看回执和变更记录。客户端 Web 不提供开发费设置。每台中转服务器的所有者通过 `config.toml` 中的 `[[server.developer_fee_grants]]` 指定币种、允许的账户与矿池组合，以及费率上限。未授权、信息不完整或超过上限时不执行开发费。
 - 每次保存只影响选定的客户端及其当前安装实例。客户端默认每 5 秒同步一次，授权范围内可在线调整，设为 0 即可停用。连续三次上报失败会停用远程开发费并请求返回主池。移除本机授权并重启可撤销授权，审计记录保存在本机 `logs/update.log`。
@@ -125,7 +116,7 @@ bash <(curl -fsSL https://github.com/ToMinerSystem/ToMinerSystem/raw/main/TMS/TM
 
 <div align="center">
 
-ToMinerSystem · Windows / Ubuntu / Debian / CentOS · 端口服务费与 Fleet 开发费说明见上文
+ToMinerSystem · Windows / Ubuntu / Debian / CentOS
 
 <br>
 
