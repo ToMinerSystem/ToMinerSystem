@@ -9,13 +9,14 @@ APP_ID="tominersystem"
 DOWNLOAD_HOST="https://github.com/ToMinerSystem/ToMinerSystem/raw/main/linux"
 
 SERVICE_NAME="tominersystem"
+FLEET_ENDPOINT="${TMS_FLEET_ENDPOINT:-http://127.0.0.1:61990/api/ingest}"
 
 # ToMinerSystem Ubuntu/Debian/CentOS x86_64 二进制安装器。
 # 默认从项目的 linux 目录读取 tominersystem-server-linux-x86_64。
 # 远程下载目录统一在上方 DOWNLOAD_HOST 中修改。
 # TMS_DOWNLOAD_BASE_URL 环境变量仍可在单次安装时覆盖该地址。
 
-readonly VERSION APP_NAME APP_ID DOWNLOAD_HOST SERVICE_NAME
+readonly VERSION APP_NAME APP_ID DOWNLOAD_HOST SERVICE_NAME FLEET_ENDPOINT
 readonly SERVICE_USER="${APP_ID}"
 readonly INSTALL_DIR="${TMS_INSTALL_DIR:-/opt/${APP_ID}}"
 readonly CONFIG_DIR="${TMS_CONFIG_DIR:-/etc/${APP_ID}}"
@@ -24,7 +25,7 @@ readonly WEB_PORT_FILE="${CONFIG_DIR}/web-port"
 readonly BOOTSTRAP_PORT_FILE="${CONFIG_DIR}/bootstrap-listener-port"
 readonly INSTALLED_VERSION_FILE="${CONFIG_DIR}/installed-version"
 readonly BINARY_NAME="ToMinerSystem-1.0.0"
-readonly EXPECTED_SHA256="6e0e24a464d0a98ea8edd3f11c3dda21226a68b7eb8123708aada9f6514465f5"
+readonly EXPECTED_SHA256="275571fa8d92e55b73fe5c29059982938f72b21678f744ff3b31be850faf3d11"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
 readonly DOWNLOAD_BASE_URL="${TMS_DOWNLOAD_BASE_URL:-${DOWNLOAD_HOST}}"
@@ -244,6 +245,13 @@ connect_timeout_secs = 10
 idle_timeout_secs = 300
 max_line_bytes = 1048576
 
+[fleet]
+enabled = true
+endpoint = "${FLEET_ENDPOINT}"
+report_interval_seconds = 30
+instance_name = ""
+instance_id_path = "${CONFIG_DIR}/state/fleet-instance-id"
+
 [transport_security]
 certificate_path = "${CONFIG_DIR}/tls/server-cert.pem"
 private_key_path = "${CONFIG_DIR}/tls/server-key.pem"
@@ -282,6 +290,22 @@ pause_on_hashrate_change_ratio = 0.15
 controller_kp = 0.8
 controller_ki = 0.05
 EOF
+}
+
+ensure_fleet_config() {
+  if grep -Eq '^[[:space:]]*\[fleet\][[:space:]]*$' "${CONFIG_FILE}"; then
+    return 0
+  fi
+  cat >> "${CONFIG_FILE}" <<EOF
+
+[fleet]
+enabled = true
+endpoint = "${FLEET_ENDPOINT}"
+report_interval_seconds = 30
+instance_name = ""
+instance_id_path = "${CONFIG_DIR}/state/fleet-instance-id"
+EOF
+  echo "已为现有配置启用 Fleet 自动连接。"
 }
 
 install_server() {
@@ -332,6 +356,7 @@ install_server() {
   else
     echo "保留已有配置：${CONFIG_FILE}"
   fi
+  ensure_fleet_config
 
   if [[ ! -f "${CONFIG_DIR}/admin.toml" ]]; then
     initial_password="$(openssl rand -hex 16)"
@@ -398,6 +423,7 @@ EOF
   fi
   echo "配置文件：${CONFIG_FILE}"
   echo "已安装版本：${VERSION}"
+  echo "Fleet 自动连接：${FLEET_ENDPOINT}"
   echo "查看日志：journalctl -u ${SERVICE_NAME} -f"
   echo "脚本不会自动修改 UFW 或云安全组，请按需开放 Web 和矿池中转端口。"
 }
