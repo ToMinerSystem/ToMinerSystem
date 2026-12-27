@@ -632,6 +632,81 @@ reset_password() {
   echo "新密码：${password}"
 }
 
+change_password() (
+  # 不把密码、会话或 CSRF 令牌写入命令行、临时文件或调试输出。
+  set +x
+  detect_supported_linux change-password
+  local port current old_password username confirm_username password confirm_password
+  local session="" csrf="" reply code=""
+  [[ -r "$WEB_PORT_FILE" && -r "$CONFIG_FILE" ]] || fail "尚未安装或缺少 Web 配置。"
+  systemctl is-active --quiet "$UNIT" || fail "服务未运行，请先选择 3 启动软件。"
+  port="$(tr -d '[:space:]' < "$WEB_PORT_FILE")"
+  if [[ ! "$port" =~ ^[0-9]{1,5}$ ]] || (( 10#$port < 1 || 10#$port > 65535 )); then
+    fail "Web 端口无效。"
+  fi
+
+  read -r -p "当前账户名：" current || return 0
+  IFS= read -rs -p "当前密码：" old_password || return 0
+  echo
+  read -r -p "新账户名（回车保留当前账户名）：" username || return 0
+  if [[ -n "$username" ]]; then
+    read -r -p "确认新账户名：" confirm_username || return 0
+    [[ "$username" == "$confirm_username" ]] || fail "两次输入的新账户名不一致。"
+  else
+    username="$current"
+  fi
+  [[ "$current" =~ ^[a-zA-Z0-9_.-]{3,64}$ && "$username" =~ ^[a-zA-Z0-9_.-]{3,64}$ ]] \
+    || fail "账户名须为 3–64 位英文字母、数字、点、下划线或短横线。"
+  IFS= read -rs -p "新密码：" password || return 0
+  echo
+  [[ -n "$password" ]] || fail "新密码不能为空。"
+  IFS= read -rs -p "确认新密码：" confirm_password || return 0
+  echo
+  [[ "$password" == "$confirm_password" ]] || fail "两次输入的新密码不一致。"
+
+  # 先转义 JSON 字符串；写入 curl 的标准输入配置时再转义外层引号。
+  escape_string() {
+    local value="$1"
+    value="${value//\\/\\\\}"
+    value="${value//\"/\\\"}"
+    value="${value//$'\t'/\\t}"
+    value="${value//$'\r'/\\r}"
+    printf '%s' "$value"
+  }
+  request() {
+    local method="$1" endpoint="$2" body="${3:-}"
+    reply="$({
+      if [[ -n "$session" ]]; then printf 'cookie = "tms_session=%s"\n' "$session"; fi
+      if [[ -n "$csrf" ]]; then printf 'header = "X-CSRF-Token: %s"\n' "$csrf"; fi
+      if [[ -n "$body" ]]; then printf 'data-binary = "%s"\n' "$(escape_string "$body")"; fi
+    } | curl -q --silent --noproxy '*' --connect-timeout 3 --max-time 20 \
+      --include --write-out '%{http_code}' --request "$method" --header 'Content-Type: application/json' \
+      --config - "http://127.0.0.1:${port}/api/${endpoint}")" || return 1
+    code="${reply: -3}"
+    [[ "$code" == 200 ]]
+  }
+
+  old_password="$(escape_string "$old_password")"
+  password="$(escape_string "$password")"
+  if ! request POST login "$(printf '{"username":"%s","password":"%s"}' "$current" "$old_password")"; then
+    case "$code" in
+      401) fail "当前账户名或密码错误。" ;;
+      429) fail "登录过于频繁，请稍后重试。" ;;
+      *) fail "无法登录本机 Web 服务，请检查服务状态与 Web 端口。" ;;
+    esac
+  fi
+  [[ "$reply" =~ tms_session=([a-f0-9]+)\; ]] || fail "未取得 Web 登录会话。"
+  session="${BASH_REMATCH[1]}"
+  request GET status && [[ "$reply" =~ \"csrf_token\":\"([a-f0-9]+)\" ]] || fail "无法验证 Web 会话。"
+  csrf="${BASH_REMATCH[1]}"
+  if ! request PUT account "$(printf '{"current_username":"%s","current_password":"%s","username":"%s","confirm_username":"%s","new_password":"%s","confirm_new_password":"%s"}' \
+    "$current" "$old_password" "$username" "$username" "$password" "$password")" || [[ "$reply" != *'"ok":true'* ]]; then
+    request POST logout || true
+    fail "未能确认修改成功，请在 Web 端核实账户状态。"
+  fi
+  echo "账户密码已修改，请使用账户 ${username} 和新密码重新登录 Web 端。"
+)
+
 show_web_port() {
   detect_supported_linux web-port
   [[ -r "${WEB_PORT_FILE}" ]] || fail "尚未安装或 Web 端口文件不存在：${WEB_PORT_FILE}"
@@ -736,9 +811,10 @@ show_menu() {
   echo "  8. 卸载软件"
   echo "  9. 安装指定版本"
   echo " 10. 重置账号密码"
+  echo " 11. 修改账户密码"
   echo "  0. 退出"
   echo "========================================"
-  read -r -p "请选择 [0-10]：" choice || return 0
+  read -r -p "请选择 [0-11]：" choice || return 0
   case "${choice}" in
     1) install_server ;;
     2) update_server ;;
@@ -750,8 +826,9 @@ show_menu() {
     8) uninstall_server ;;
     9) prompt_install_version ;;
     10) reset_password ;;
+    11) change_password ;;
     0) echo "已退出。" ;;
-    *) echo "无效选项，请输入 0-10。" ;;
+    *) echo "无效选项，请输入 0-11。" ;;
   esac
 }
 
@@ -775,9 +852,10 @@ case "${command_name}" in
   web-port) show_web_port ;;
   change-web-port) change_web_port ;;
   reset-password) reset_password ;;
+  change-password) change_password ;;
   uninstall) uninstall_server ;;
   *)
-    echo "用法：sudo bash install.sh [install|update|install-version x.y.z|start|stop|restart|status|web-port|change-web-port|reset-password|uninstall]" >&2
+    echo "用法：sudo bash install.sh [install|update|install-version x.y.z|start|stop|restart|status|web-port|change-web-port|reset-password|change-password|uninstall]" >&2
     echo "不带参数运行时显示交互式选择菜单。" >&2
     exit 2
     ;;
